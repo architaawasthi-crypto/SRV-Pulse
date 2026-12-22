@@ -2,5 +2,5 @@
 // Use the PUBLIC publishable key (or legacy anon key), never a secret/service_role key.
 window.PULSE_CONFIG = {
   url: "https://xknpuhbsardhwuvtpnuv.supabase.co",
-  publishableKey: "YOUR_PUBLIC_PUBLISHABLE_KEY"
+  publishableKey: sb_publishable_Um1tCcmh-4fIDimk4AsDpQ_DmrwIXKB
 };
