@@ -136,7 +136,7 @@ dialog{padding:26px;width:min(640px,94vw);max-height:92vh}dialog::backdrop{backg
 .list thead{display:none}.list tr{display:grid;gap:8px;padding:14px 0;border-bottom:1px solid var(--line)}.list td{border:0;padding:0}.list td:nth-child(3):not(:empty):before{content:"Responses: "}.list td:nth-child(4):before{content:"Rating: "}.list td:nth-child(4){display:flex;gap:6px}.acts{justify-content:flex-start}.pub .dev .faces{gap:4px}.pub .dev .pick>span{font-size:12.5px}.pub .dev .bd{padding:22px 16px}}
 nav button{flex:none}.big{flex:none}.list td:nth-child(3) div{display:inline;margin-left:6px}@media(min-width:821px){.list td:nth-child(3) div{display:block;margin:0}}
 
-.steps0{margin:0;padding-left:22px;display:grid;gap:6px}#gs{font:13px/1.4 monospace}#forgot,#back{justify-self:center;color:var(--p);text-decoration:underline;font-weight:600}</style>
+.steps0{margin:0;padding-left:22px;display:grid;gap:6px}#gs{font:13px/1.4 monospace}#forgot,#back{justify-self:center;color:var(--p);text-decoration:underline;font-weight:600}.picks{max-height:240px;display:grid;gap:8px;align-content:start}summary{cursor:pointer;font-weight:600}</style>
 </head>
 <body>
 <div id="app"><p class="loading">Loading SRV Pulse…</p></div>
@@ -2624,9 +2624,9 @@ const TPL = [
   ['Team outing', 'Team Bonding', 'Trips, lunches and offsites', () => evq('How much did this help you connect with colleagues?')]
 ];
 const INTRO = 'Tell us what worked and what to change. It takes about two minutes.';
-const local = e => ({ id: e.id, name: e.name, cat: e.category, date: e.event_date, loc: e.location, aud: e.audience, days: e.feedback_days, intro: e.intro, mode: e.layout, when: e.send_when, subject: e.subject, rem: e.remind, qs: structuredClone(e.questions || []) });
-const fresh = (name, cat, qs) => ({ id: null, name, cat, date: todayIST(), loc: 'All locations', aud: 'test', days: 3, intro: INTRO, mode: 'one', when: 'done', subject: '', rem: true, qs });
-const pack = s => ({ name: s.name, category: s.cat, event_date: s.date, location: s.loc, audience: s.aud, feedback_days: s.days, intro: s.intro, layout: s.mode, send_when: s.when, subject: s.subject, remind: s.rem, questions: s.qs });
+const local = e => ({ id: e.id, name: e.name, cat: e.category, date: e.event_date, loc: e.location, aud: e.audience, people: e.people || null, days: e.feedback_days, intro: e.intro, mode: e.layout, when: e.send_when, subject: e.subject, rem: e.remind, qs: structuredClone(e.questions || []) });
+const fresh = (name, cat, qs) => ({ id: null, name, cat, date: todayIST(), loc: 'All locations', aud: 'test', people: null, days: 3, intro: INTRO, mode: 'one', when: 'done', subject: '', rem: true, qs });
+const pack = s => ({ name: s.name, category: s.cat, event_date: s.date, location: s.loc, audience: s.aud, people: s.people, feedback_days: s.days, intro: s.intro, layout: s.mode, send_when: s.when, subject: s.subject, remind: s.rem, questions: s.qs });
 const ev = () => S.events.find(e => e.id === S.id);
 const editable = e => e && e.source !== 'import' && ['draft', 'scheduled'].includes(e.status);
 const asked = l => (l || []).filter(q => q.type !== 'section').length;
@@ -2814,7 +2814,7 @@ const preview = (s, e) => `<div class="stack"><div class="row btw"><div class="r
 
 /* ---------- Send ---------- */
 const active = () => S.employees.filter(x => x.active);
-const reach = s => active().filter(x => s.aud === 'test' ? x.test_recipient : s.loc === 'All locations' || x.location.toLowerCase() === s.loc.toLowerCase());
+const reach = s => active().filter(x => s.aud === 'test' ? x.test_recipient : s.people ? s.people.includes(x.id) : s.loc === 'All locations' || x.location.toLowerCase() === s.loc.toLowerCase());
 const people = n => `${n} ${n === 1 ? 'person' : 'people'}`;
 const shareUrl = t => `${location.origin}${location.pathname}#s=${t}`;
 const liveOff = s => s.aud === 'live' && !S.settings.live_enabled ? `<p class="note warn">Live mode is off, so only testers can get this. ${btn('Open Settings', 'go', 'Settings', 's')}</p>` : '';
@@ -2825,7 +2825,7 @@ function send(s, e) {
   const places = [...new Set(active().map(x => x.location))].sort();
   if (S.way === 'email') {
     if (open) {
-      left = `<div class="card stack"><h2>Who and when</h2><div class="f2"><label>Send to${pick([['test', `Testers only (${active().filter(x => x.test_recipient).length})`], ['All locations', `All employees (${active().length})`], ...places.map(l => [l, `${l} (${active().filter(x => x.location === l).length})`])], s.aud === 'test' ? 'test' : s.loc, 'data-s="to"')}</label><label>When${pick([['done', 'After the activity'], ['now', 'Right away']], s.when, 'data-s="when"')}</label><label>Activity date<input type="date" data-s="date" value="${esc(s.date)}"></label><label>Close after (days)<input type="number" min="1" max="30" data-s="days" value="${s.days}"></label></div><label>Email subject<input data-s="subject" maxlength="200" placeholder="${esc(`How was ${s.name}?`)}" value="${esc(s.subject)}"></label><label class="check"><input type="checkbox" data-s="rem"${s.rem ? ' checked' : ''}>Remind people who have not answered, after 24 hours and on the last day</label>${liveOff(s)}${mailReady() ? '' : `<p class="note warn">Automatic emails are not switched on yet. See Settings. You can still copy each person’s link yourself.</p>`}</div>`;
+      left = `<div class="card stack"><h2>Who and when</h2><div class="f2"><label>Send to${pick([['test', `Testers only (${active().filter(x => x.test_recipient).length})`], ['All locations', `All employees (${active().length})`], ...places.map(l => [l, `${l} (${active().filter(x => x.location === l).length})`]), ['pick', s.people ? `Chosen people (${n})` : 'Choose people…']], s.aud === 'test' ? 'test' : s.people ? 'pick' : s.loc, 'data-s="to"')}</label><label>When${pick([['done', 'After the activity'], ['now', 'Right away']], s.when, 'data-s="when"')}</label><label>Activity date<input type="date" data-s="date" value="${esc(s.date)}"></label><label>Close after (days)<input type="number" min="1" max="30" data-s="days" value="${s.days}"></label></div><label>Email subject<input data-s="subject" maxlength="200" placeholder="${esc(`How was ${s.name}?`)}" value="${esc(s.subject)}"></label><label class="check"><input type="checkbox" data-s="rem"${s.rem ? ' checked' : ''}>Remind people who have not answered, after 24 hours and on the last day</label>${s.people && s.aud === 'live' ? `<div class="row">${btn('Change people', 'pickpeople', '', 's')}<span class="muted sm">${esc(reach(s).slice(0, 3).map(x => x.name).join(', '))}${n > 3 ? ` and ${n - 3} more` : ''}</span></div>${n < S.settings.min_responses ? `<p class="note warn">Results stay hidden until ${S.settings.min_responses} people answer, so choose at least ${S.settings.min_responses}.</p>` : ''}` : ''}${liveOff(s)}${mailReady() ? '' : `<p class="note warn">Automatic emails are not switched on yet. See Settings. You can still copy each person’s link yourself.</p>`}</div>`;
       foot = e.status === 'scheduled' ? btn('Activity done, send now', 'complete', e.id, 'p') + btn('Cancel this survey', 'cancel', e.id) + '<span class="muted">Ready. Nothing goes out until you press send.</span>' : s.when === 'now' ? btn(`Send to ${people(n)}`, 'complete', e.id, 'p') : btn('Save for after the activity', 'schedule', e.id, 'p');
     } else if (e.invited) left = mailStatus(e);
     else left = `<div class="card stack"><h2>Email it too</h2><p>${e.open ? `This survey is open through its link. You can also email a private link to ${people(n)}.` : 'This survey is closed.'}</p>${e.open ? `<div>${btn(`Send to ${people(n)}`, 'complete', e.id, 'p')}</div>` : ''}</div>`;
@@ -3219,6 +3219,28 @@ async function doPaste(id) {
   if (id === 'new') await startSurvey('Untitled survey', 'General', qs); else { S.cur.qs.push(...qs); touch(); redraw(); }
   closeAll(); toast(`${qs.length} ${qs.length === 1 ? 'question' : 'questions'} added. Check each type.`);
 }
+function pickPeople() {
+  const s = S.cur, all = active(), on = new Set(s.people || []), uniq = k => [...new Set(all.map(x => x[k]).filter(Boolean))].sort();
+  if (!all.length) return toast('Add your employees on the People page first.');
+  const d = sheet(`<h2>Choose people</h2><div class="f2"><label>Department${pick([['', 'All'], ...uniq('department')], '', 'id="pd"')}</label><label>Location${pick([['', 'All'], ...uniq('location')], '', 'id="pc"')}</label></div><input id="ps" type="search" placeholder="Search a name or email" aria-label="Search a name or email">
+    <div class="row">${btn('Tick everyone shown', 'none1', '', 's')}${btn('Untick everyone shown', 'none2', '', 's')}</div><div class="people picks" id="pp"></div>
+    <details><summary>Paste a list of emails</summary><div class="stack gapt"><textarea id="pe" rows="3" aria-label="Emails" placeholder="Copy the Email column from your attendance sheet"></textarea><div>${btn('Tick these people', 'none3', '', 's')}</div><p id="pm" class="sm" role="status"></p></div></details>
+    <div class="row">${btn('Use these people', 'none4', '', 'p')}${btn('Cancel', 'closeall')}<b id="pn" role="status"></b></div>`);
+  const shownNow = () => { const q = $('#ps', d).value.trim().toLowerCase(), dep = $('#pd', d).value, loc = $('#pc', d).value; return all.filter(x => (!dep || x.department === dep) && (!loc || x.location === loc) && (!q || (x.name + ' ' + x.email).toLowerCase().includes(q))); };
+  const count = () => { $('#pn', d).textContent = `${on.size} chosen`; };
+  const list = () => { $('#pp', d).innerHTML = shownNow().map(x => `<label class="check"><input type="checkbox" value="${x.id}"${on.has(x.id) ? ' checked' : ''}><span>${esc(x.name)} <span class="muted sm">${esc([x.department, x.location].filter(Boolean).join(', '))}</span></span></label>`).join('') || '<p class="muted">Nobody matches.</p>'; count(); };
+  $('#ps', d).oninput = $('#pd', d).onchange = $('#pc', d).onchange = list;
+  $('#pp', d).onchange = e => { if (e.target.checked) on.add(e.target.value); else on.delete(e.target.value); count(); };
+  $('[data-act=none1]', d).onclick = () => { shownNow().forEach(x => on.add(x.id)); list(); };
+  $('[data-act=none2]', d).onclick = () => { shownNow().forEach(x => on.delete(x.id)); list(); };
+  $('[data-act=none3]', d).onclick = () => {
+    const mails = [...new Set(($('#pe', d).value.toLowerCase().match(/[^\s@,;<>"']+@[^\s@,;<>"']+\.[^\s@,;<>"']+/g) || []))], lost = [];
+    mails.forEach(m => { const x = all.find(y => y.email === m); if (x) on.add(x.id); else lost.push(m); });
+    $('#pm', d).textContent = !mails.length ? 'No email addresses found.' : `${mails.length - lost.length} ticked.${lost.length ? ` Not on the People page: ${lost.slice(0, 5).join(', ')}${lost.length > 5 ? ` and ${lost.length - 5} more` : ''}.` : ''}`; list();
+  };
+  $('[data-act=none4]', d).onclick = () => { if (!on.size) return toast('Tick at least one person.'); Object.assign(s, { people: all.filter(x => on.has(x.id)).map(x => x.id), aud: 'live', loc: 'All locations' }); d.close(); touch(); redraw(); };
+  list();
+}
 function saveQr(e) {
   const q = qrFor(shareUrl(e.link_token)), n = q.getModuleCount(), k = Math.floor(1000 / (n + 8)), c = document.createElement('canvas'), x = c.getContext('2d');
   c.width = c.height = k * (n + 8); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#000';
@@ -3255,7 +3277,7 @@ document.addEventListener('click', async x => {
     complete: async () => { await flush(); await completeForm(e); },
     openlink: async () => { await flush(); await rpc('open_link', { p_id: id, p_on: true }); await after('Open for responses.'); },
     closelink: async () => { if (confirm('Turn this link off? People who open it will see that feedback has closed.')) { await rpc('open_link', { p_id: id, p_on: false }); await after('Link turned off.'); } },
-    gmail: connectGmail, checkmail: checkMail,
+    pickpeople: pickPeople, gmail: connectGmail, checkmail: checkMail,
     copyscript: () => { const f = $('#gs'); return navigator.clipboard.writeText(f.value).then(() => toast('Script copied.'), () => { f.select(); toast('Press Ctrl + C to copy.'); }); },
     copylink: () => { const f = $('#lk'); return navigator.clipboard.writeText(f.value).then(() => toast('Link copied.'), () => { f.select(); toast('Press Ctrl + C to copy.'); }); }, saveqr: () => saveQr(e),
     cancel: async () => { if (confirm(`Cancel "${e.name}"? It will not be sent.`)) { await rpc('cancel_event', { p_id: id }); await after('Survey cancelled.'); } },
@@ -3297,7 +3319,8 @@ document.addEventListener('change', x => {
   else if (d.t) { const n = mk(t.value, q.title); if (n.opts) q.opts ||= n.opts; else delete q.opts; q.type = t.value; q.req = n.req; delete q.logic; }
   else if (d.l === 'on') { if (t.checked) q.logic = { v: q.type === 'faces' ? 2 : q.type === 'nps' ? 6 : (q.opts || YES).at(-1), to: 'end' }; else delete q.logic; }
   else if (d.l) q.logic[d.l] = d.l === 'v' && NUMERIC.includes(q.type) ? +t.value : t.value;
-  else if (d.s === 'to') { s.aud = t.value === 'test' ? 'test' : 'live'; s.loc = t.value === 'test' ? 'All locations' : t.value; }
+  else if (d.s === 'to' && t.value === 'pick') { redraw(); return pickPeople(); }
+  else if (d.s === 'to') { s.people = null; s.aud = t.value === 'test' ? 'test' : 'live'; s.loc = t.value === 'test' ? 'All locations' : t.value; }
   else if (d.s === 'days') s.days = Math.max(1, Math.min(30, Math.round(+t.value) || 3));
   else if (d.s === 'date') { if (!t.value) return redraw(); s.date = t.value; }
   else if (d.s && !['name', 'intro', 'subject'].includes(d.s)) s[d.s] = t.type === 'checkbox' ? t.checked : t.value;
