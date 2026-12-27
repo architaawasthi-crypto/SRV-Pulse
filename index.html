@@ -3022,7 +3022,7 @@ function employeeRows() {
     || `<tr><td colspan="5">${empty(q ? 'No match.' : 'Add yourself first and tick Tester.')}</td></tr>`;
 }
 function employees() {
-  return head('People', `${S.employees.filter(e => e.active).length} active, ${S.employees.filter(e => e.active && e.test_recipient).length} testers`, btn('Import CSV', 'import') + btn('Add employee', 'edit-employee', '', 'p'))
+  return head('People', `${S.employees.filter(e => e.active).length} active, ${S.employees.filter(e => e.active && e.test_recipient).length} testers`, btn('Import employees', 'import') + btn('Add employee', 'edit-employee', '', 'p'))
     + `<section class="card stack"><input id="search" type="search" placeholder="Search name, email, location or department" aria-label="Search employees" value="${esc(S.search)}"><div class="scroll"><table><thead><tr><th>Employee</th><th>Location</th><th>Department</th><th>Status</th><th></th></tr></thead><tbody id="people">${employeeRows()}</tbody></table></div></section>`;
 }
 
@@ -3175,23 +3175,37 @@ function parseCsv(text) {
   }
   end(); return rows;
 }
+const HR_COLUMNS = ['Employee Number', 'Employee Name', 'Email', 'Date Of Joining', 'Curr.Cluster', 'Curr.Department', 'Curr.Designation', 'Curr.Location', 'Curr.Subdepartment'];
+const COLUMN_NAMES = { name: ['employeename', 'name'], email: ['email', 'officialemail', 'emailid'], location: ['currlocation', 'location'], department: ['currdepartment', 'department'], active: ['active'], test: ['tester'] };
+function employeeRowsFrom(table) {
+  const plain = x => String(x).toLowerCase().replace(/[^a-z]/g, ''), top = table.findIndex((r, i) => i < 10 && r.some(x => COLUMN_NAMES.email.includes(plain(x))));
+  if (top < 0) throw new Error('There is no Email column in this file.');
+  const heads = table[top].map(plain), at = {};
+  for (const k in COLUMN_NAMES) at[k] = COLUMN_NAMES[k].map(n => heads.indexOf(n)).find(n => n >= 0) ?? -1;
+  const missing = [['name', 'Employee Name'], ['location', 'Curr.Location'], ['department', 'Curr.Department']].filter(([k]) => at[k] < 0).map(x => x[1]);
+  if (missing.length) throw new Error('Missing column: ' + missing.join(', '));
+  const now = new Map(S.employees.map(e => [e.email, e])), seen = new Set(), problems = [];
+  const data = table.slice(top + 1).map((r, i) => {
+    const g = k => { const v = String(r[at[k]] ?? '').replace(/\s+/g, ' ').trim(); return /^(-+|n\/?a|null)$/i.test(v) ? '' : v; };
+    const name = g('name'), email = g('email').toLowerCase(), old = now.get(email), bad = m => problems.push(`Row ${top + i + 2}${name ? ` (${name})` : ''}: ${m}`);
+    if (!name) bad('name is empty'); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) bad(email ? 'email is not valid' : 'email is empty'); else if (seen.has(email)) bad(`${email} appears twice`);
+    if (!g('location')) bad('location is empty'); seen.add(email);
+    const yn = (k, blank) => { const t = g(k).toLowerCase(); if (!t) return blank; if (!['yes', 'no'].includes(t)) bad(`${k === 'test' ? 'Tester' : 'Active'} must be Yes or No`); return t === 'yes'; };
+    return { name, email, location: g('location'), department: g('department'), active: yn('active', old ? old.active : true), test: yn('test', old ? old.test_recipient : false) };
+  });
+  if (!data.length) throw new Error('The file has no employees in it.');
+  if (problems.length) throw new Error(`Nothing was imported. Fix ${problems.length === 1 ? 'this' : `these ${problems.length} problems`} and try again.\n${problems.slice(0, 8).join('\n')}${problems.length > 8 ? '\n…' : ''}`);
+  return { data, added: data.filter(x => !now.has(x.email)).length };
+}
 function importForm() {
-  const d = popup('Import employees', `<div class="full stack"><p>Use a CSV file with these columns: <b>Name, Email, Location, Department, Active, Tester</b>. Write Yes or No in the last two. Someone whose email is already here is updated.</p>
-    <div>${btn('Download a blank template', 'template', '', 's')}</div><input type="file" name="csv" accept=".csv,text/csv" required aria-label="CSV file"></div>`, 'Import', async f => {
-      const rows = parseCsv((await f.get('csv').text()).replace(/^\uFEFF/, '')), h = (rows.shift() || []).map(x => x.trim().toLowerCase());
-      const missing = ['name', 'email', 'location'].filter(k => !h.includes(k)); if (missing.length) throw new Error('Missing column: ' + missing.join(', '));
-      if (!rows.length) throw new Error('The file has no employees in it.');
-      const seen = new Set();
-      const data = rows.map((r, i) => {
-        const g = k => (r[h.indexOf(k)] ?? '').trim(), email = g('email').toLowerCase(), bad = m => { throw new Error(`Row ${i + 2}: ${m}`); };
-        if (!g('name')) bad('name is empty'); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) bad('email is not valid'); if (!g('location')) bad('location is empty');
-        if (seen.has(email)) bad(`${email} appears twice`); seen.add(email);
-        const yn = (k, blank) => { const t = g(k).toLowerCase(); if (!t) return blank; if (!['yes', 'no'].includes(t)) bad(`${k} must be Yes or No`); return t === 'yes'; };
-        return { name: g('name'), email, location: g('location'), department: g('department'), active: yn('active', true), test: yn('tester', false) };
-      });
-      const n = await rpc('import_employees', { p_rows: data }); S.employees = await rpc('list_employees'); draw(); toast(`${n} employees imported. No emails were sent.`);
+  const d = popup('Import employees', `<div class="full stack"><p>Choose your HR file, in <b>CSV or Excel</b>, with these columns:</p><p class="note sm">${HR_COLUMNS.map(esc).join(', ')}</p>
+    <p class="muted sm">SRV Pulse keeps only the name, email, department and location. The other columns are not uploaded. Someone whose email is already here is updated. Nobody is removed, and no emails are sent.</p>
+    <div>${btn('Download a blank template', 'template', '', 's')}</div><input type="file" name="csv" accept=".csv,.xlsx,text/csv" required aria-label="Employee file"></div>`, 'Import', async f => {
+      const { data, added } = employeeRowsFrom(await readTable(f.get('csv')));
+      await rpc('import_employees', { p_rows: data }); S.employees = await rpc('list_employees'); draw(); toast(`${added} added, ${data.length - added} updated. No emails were sent.`);
     });
-  $('[data-act=template]', d).onclick = () => download('SRV Pulse employees template.csv', [['Name', 'Email', 'Location', 'Department', 'Active', 'Tester'], ['Example Person', 'example@srvmedia.com', 'Pune', 'HR', 'Yes', 'No']]);
+  $('[role=alert]', d).style.whiteSpace = 'pre-line';
+  $('[data-act=template]', d).onclick = () => download('SRV Pulse employees template.csv', [HR_COLUMNS]);
 }
 
 /* ---------- Create, paste ---------- */
