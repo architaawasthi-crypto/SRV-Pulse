@@ -136,7 +136,7 @@ dialog{padding:26px;width:min(640px,94vw);max-height:92vh}dialog::backdrop{backg
 .list thead{display:none}.list tr{display:grid;gap:8px;padding:14px 0;border-bottom:1px solid var(--line)}.list td{border:0;padding:0}.list td:nth-child(3):not(:empty):before{content:"Responses: "}.list td:nth-child(4):before{content:"Rating: "}.list td:nth-child(4){display:flex;gap:6px}.acts{justify-content:flex-start}.pub .dev .faces{gap:4px}.pub .dev .pick>span{font-size:12.5px}.pub .dev .bd{padding:22px 16px}}
 nav button{flex:none}.big{flex:none}.list td:nth-child(3) div{display:inline;margin-left:6px}@media(min-width:821px){.list td:nth-child(3) div{display:block;margin:0}}
 
-.steps0{margin:0;padding-left:22px;display:grid;gap:6px}#gs{font:13px/1.4 monospace}</style>
+.steps0{margin:0;padding-left:22px;display:grid;gap:6px}#gs{font:13px/1.4 monospace}#forgot,#back{justify-self:center;color:var(--p);text-decoration:underline;font-weight:600}</style>
 </head>
 <body>
 <div id="app"><p class="loading">Loading SRV Pulse…</p></div>
@@ -2505,11 +2505,11 @@ function saveSession(v) {
   S.session = v;
   try { v ? sessionStorage.setItem('srvp', JSON.stringify(v)) : sessionStorage.removeItem('srvp'); } catch { /* private mode */ }
 }
-async function http(path, body, token) {
+async function http(path, body, token, method = 'POST') {
   const headers = { apikey: KEY, 'Content-Type': 'application/json' };
   if (token) headers.Authorization = 'Bearer ' + token;
   let res;
-  try { res = await fetch(API + path, { method: 'POST', headers, body: JSON.stringify(body) }); }
+  try { res = await fetch(API + path, { method, headers, body: JSON.stringify(body) }); }
   catch { throw new Error('Cannot reach the database. Check your internet, or whether the Supabase project is paused.'); }
   const text = await res.text();
   let data = null; try { data = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
@@ -2543,13 +2543,14 @@ function setupPage() {
     <p class="muted">Supabase → Project Settings → API Keys → Publishable key.</p>
     <p class="note warn">Never paste a secret or service_role key there.</p></div></div>`;
 }
-function loginPage(msg = '') {
+function loginPage(msg = '', email = '') {
   app.innerHTML = `<div class="login"><div class="cover">${mark}<div class="title">SRV Pulse</div><p>Employee surveys and feedback</p></div><form class="stack" id="login"><div><h1>HR sign in</h1>
     <p class="muted">Employees do not need an account. Their feedback link is all they need.</p></div>
     ${msg ? `<p class="note bad" role="alert">${esc(msg)}</p>` : ''}
-    ${field('Official email', '<input type="email" name="email" autocomplete="username" required>')}
+    ${field('Official email', `<input type="email" name="email" autocomplete="username" required value="${esc(email)}">`)}
     ${field('Password', '<input type="password" name="password" autocomplete="current-password" required>')}
-    <button class="btn p">Sign in</button></form></div>`;
+    <button class="btn p">Sign in</button><button type="button" class="lk" id="forgot">Forgot password?</button></form></div>`;
+  $('#forgot').onclick = () => forgotPage($('[name=email]').value);
   $('#login').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target), b = $('button', e.target); b.disabled = true;
@@ -2557,8 +2558,32 @@ function loginPage(msg = '') {
       saveSession(withExpiry(await http('/auth/v1/token?grant_type=password', { email: f.get('email'), password: f.get('password') })));
       if (!await rpc('is_admin')) throw new Error('This account is not an administrator yet. See step 2 of the setup guide.');
       await startAdmin();
-    } catch (err) { saveSession(null); loginPage(err.message); }
+    } catch (err) { saveSession(null); loginPage(/invalid login/i.test(err.message) ? 'The email or password is not correct. Try again, or click Forgot password.' : err.message, f.get('email')); }
   };
+}
+const accessPage = (title, text, fields, action, onSend) => {
+  app.innerHTML = `<div class="login"><div class="cover">${mark}<div class="title">SRV Pulse</div><p>Employee surveys and feedback</p></div><form class="stack" id="access"><div><h1>${title}</h1><p class="muted">${text}</p></div><p class="note bad" role="alert" hidden></p>${fields}<button class="btn p">${action}</button><button type="button" class="lk" id="back">Back to sign in</button></form></div>`;
+  $('#back').onclick = () => loginPage();
+  $('#access').onsubmit = async e => {
+    e.preventDefault(); const b = $('button', e.target), warn = $('[role=alert]', e.target); b.disabled = true; warn.hidden = true;
+    try { await onSend(new FormData(e.target)); } catch (err) { warn.textContent = err.status === 429 ? 'Too many tries. Please wait an hour and try again.' : err.message; warn.hidden = false; } finally { b.disabled = false; }
+  };
+};
+function forgotPage(email = '') {
+  accessPage('Forgot password', 'We will email you a link to choose a new one.', field('Official email', `<input type="email" name="email" autocomplete="username" required value="${esc(email)}">`), 'Email me a link', async f => {
+    await http('/auth/v1/recover', { email: f.get('email').trim() });
+    $('#access').innerHTML = '<div class="stack"><h1>Check your email</h1><p>If this email has an SRV Pulse account, a reset link is on its way. Open the newest email and click the link. Check spam too.</p><button type="button" class="btn" id="back2">Back to sign in</button></div>';
+    $('#back2').onclick = () => loginPage();
+  });
+}
+function newPasswordPage(session) {
+  accessPage('Choose a new password', 'Use at least 10 characters, and one you do not use anywhere else.', field('New password', '<input type="password" name="p1" minlength="10" maxlength="72" autocomplete="new-password" required>') + field('Type it again', '<input type="password" name="p2" autocomplete="new-password" required>'), 'Save password', async f => {
+    if (f.get('p1') !== f.get('p2')) throw new Error('The two passwords do not match.');
+    const user = await http('/auth/v1/user', { password: f.get('p1') }, session.access_token, 'PUT');
+    saveSession({ ...session, user });
+    if (!await rpc('is_admin')) { saveSession(null); return loginPage('Password saved, but this account is not an administrator.'); }
+    await startAdmin(); toast('Password changed.');
+  });
 }
 function signOut(msg) { clearInterval(S.poll); saveSession(null); document.querySelectorAll('dialog').forEach(d => d.remove()); loginPage(msg); }
 
@@ -3287,11 +3312,17 @@ async function start() {
   if (!configured()) return setupPage();
   const token = new URLSearchParams(location.hash.slice(1)).get('feedback') || new URLSearchParams(location.hash.slice(1)).get('s');
   if (token) return survey(token);
+  const back = new URLSearchParams(location.hash.slice(1));
+  if (back.get('error') || back.get('type') === 'recovery') {
+    history.replaceState(null, '', location.pathname);
+    if (back.get('access_token')) return newPasswordPage(withExpiry({ access_token: back.get('access_token'), refresh_token: back.get('refresh_token'), expires_in: +back.get('expires_in') || 3600 }));
+    return loginPage('This reset link has expired or was already used. Click Forgot password to get a new one.');
+  }
   let saved = null; try { saved = JSON.parse(sessionStorage.getItem('srvp')); } catch { /* none */ }
   if (saved) { saveSession(saved); try { if (await rpc('is_admin')) return await startAdmin(); } catch { /* sign in again */ } saveSession(null); }
   loginPage();
 }
-window.addEventListener('hashchange', () => { if (location.hash.match(/^#(feedback|s)=/)) location.reload(); });
+window.addEventListener('hashchange', () => { if (location.hash.match(/^#(feedback|s|error)=|type=recovery/)) location.reload(); });
 start().catch(err => { console.error(err); message('SRV Pulse could not start', err.message); });
 })();
 </script>
