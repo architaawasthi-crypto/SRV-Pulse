@@ -136,12 +136,13 @@ dialog{padding:26px;width:min(640px,94vw);max-height:92vh}dialog::backdrop{backg
 .list thead{display:none}.list tr{display:grid;gap:8px;padding:14px 0;border-bottom:1px solid var(--line)}.list td{border:0;padding:0}.list td:nth-child(3):not(:empty):before{content:"Responses: "}.list td:nth-child(4):before{content:"Rating: "}.list td:nth-child(4){display:flex;gap:6px}.acts{justify-content:flex-start}.pub .dev .faces{gap:4px}.pub .dev .pick>span{font-size:12.5px}.pub .dev .bd{padding:22px 16px}}
 nav button{flex:none}.big{flex:none}.list td:nth-child(3) div{display:inline;margin-left:6px}@media(min-width:821px){.list td:nth-child(3) div{display:block;margin:0}}
 
-.steps0{margin:0;padding-left:22px;display:grid;gap:6px}#gs{font:13px/1.4 monospace}#forgot,#back{justify-self:center;color:var(--p);text-decoration:underline;font-weight:600}.picks{max-height:240px;display:grid;gap:8px;align-content:start}summary{cursor:pointer;font-weight:600}</style>
+.steps0{margin:0;padding-left:22px;display:grid;gap:6px}#gs{font:13px/1.4 monospace}#forgot,#back{justify-self:center;color:var(--p);text-decoration:underline;font-weight:600}.picks{max-height:240px;display:grid;gap:8px;align-content:start}summary{cursor:pointer;font-weight:600}#cal{width:100%;height:auto;display:block;border-radius:14px;box-shadow:0 6px 24px #161d4226}.kind{width:18px;height:18px;border-radius:5px;flex:none}#mrow[hidden]{display:none}input[type=month]{width:100%}</style>
 </head>
 <body>
 <div id="app"><p class="loading">Loading SRV Pulse…</p></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="config.js"></script>
+<script src="calendar.js"></script>
 <script>//---------------------------------------------------------------------
 //
 // QR Code Generator for JavaScript
@@ -2453,7 +2454,7 @@ const REFRESH_MS = 5000;
 
 const CATS = ['Celebration', 'Sports', 'Health & Wellness', 'Learning', 'Recognition', 'Employee Connect', 'Social Initiative', 'BookLoop', 'Team Bonding', 'General'];
 
-const S = { imp: null, page: 'Surveys', id: null, cur: null, tab: 'Build', session: null, events: [], actions: [], settings: {}, employees: [], search: '', month: null, poll: null, last: '',
+const S = { acts: [], imp: null, page: 'Surveys', id: null, cur: null, tab: 'Build', session: null, events: [], actions: [], settings: {}, employees: [], search: '', month: null, poll: null, last: '',
   sel: null, dev: 'desk', way: 'email', dep: '', step: 0, ans: {}, sent: false, err: '', pub: null, dept: '', dirty: false, rep: null };
 
 /* ---------- Small helpers ---------- */
@@ -2595,12 +2596,12 @@ async function loadHome() {
 }
 async function reload() { S.last = await loadHome(); draw(); }
 async function startAdmin() {
-  S.last = await loadHome(); S.employees = await rpc('list_employees');
+  S.last = await loadHome(); S.employees = await rpc('list_employees'); await loadActs();
   S.month = todayIST().slice(0, 7); draw();
   clearInterval(S.poll);
   S.poll = setInterval(async () => {
     if (document.hidden || !S.session || $('dialog[open]')) return;
-    if (S.id ? S.tab === 'Build' || S.tab === 'Preview' || S.dirty : !['Surveys', 'Calendar'].includes(S.page)) return;
+    if (S.id ? S.tab === 'Build' || S.tab === 'Preview' || S.dirty : !['Surveys', 'Upcoming'].includes(S.page)) return;
     if (document.activeElement?.matches('input,select,textarea')) return;
     const id = S.id, page = S.page, tab = S.tab;
     try { const old = S.last, now = await loadHome(); if (now === old || S.id !== id || S.page !== page || S.tab !== tab || $('dialog[open]')) return; S.last = now; if (id && tab === 'Results') results(); else redraw(); } catch { /* try again next time */ }
@@ -2651,7 +2652,7 @@ async function leave() {
   try { await flush(); } catch (err) { if (!confirm(`Your last change is not saved.\n${err.message}\n\nLeave anyway?`)) return false; S.dirty = false; }
   return true;
 }
-async function go(page) { if (!await leave()) return; Object.assign(S, { page, id: null, cur: null }); S.last = await loadHome(); draw(); window.scrollTo(0, 0); }
+async function go(page) { if (!await leave()) return; Object.assign(S, { page, id: null, cur: null }); S.last = await loadHome(); if (['Upcoming', 'Calendar'].includes(page)) await loadActs(); draw(); window.scrollTo(0, 0); }
 async function openSurvey(id, tab) {
   if (S.id !== id && !await leave()) return;
   const e = S.events.find(x => x.id === id); if (!e) return go('Surveys');
@@ -2664,7 +2665,7 @@ async function startSurvey(name, cat, qs, more = {}) {
 }
 
 /* ---------- Pages ---------- */
-const PAGES = { Surveys: home, Templates: templates, Calendar: calendar, 'Past feedback': past, People: employees, Improvements: improvements, Settings: settings };
+const PAGES = { Surveys: home, Upcoming: upcoming, Calendar: calendar, Templates: templates, 'Past feedback': past, People: employees, Improvements: improvements, Settings: settings };
 function draw() {
   if (!S.session) return;
   const e = ev();
@@ -2676,6 +2677,7 @@ function draw() {
     const q = $('#search'); if (q) q.oninput = () => { S.search = q.value; $('#people').innerHTML = employeeRows(); };
     const st = $('#settings'); if (st) st.onsubmit = saveSettings;
     if (S.page === 'Past feedback') bindImport();
+    if (S.page === 'Calendar') { paintCalendar(); $('#look').onchange = x => { try { localStorage.setItem(lookKey(S.month), x.target.value); } catch { /* private mode */ } paintCalendar(); }; }
   }
 }
 const redraw = () => { const y = window.scrollY; draw(); window.scrollTo(0, y); };
@@ -2701,18 +2703,74 @@ function home() {
     ${rated.length > 1 ? `<div class="res sect"><section class="card"><h2>Highest rated</h2>${[...rated].sort((a, b) => b.avg_rating - a.avg_rating).slice(0, 6).map(e => bar(e.name, e.avg_rating, 5, score(e.avg_rating))).join('')}</section><section class="card"><h2>By type of activity</h2>${cats.slice(0, 6).map(([c, v]) => bar(c, v, 5, score(v))).join('')}</section></div>` : ''}`;
 }
 function templates() { return `<div class="top"><div><h1>Templates</h1><p>Every question can be changed after you pick one.</p></div>${btn('Start from scratch', 'blank', '', 'p')}</div><div class="tpls">${TPL.map(tplCard).join('')}</div>`; }
+const monthName = m => new Date(m + '-01T12:00:00Z').toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const lookKey = m => 'srvp-look-' + m;
+const lookOf = m => { try { return localStorage.getItem(lookKey(m)) || SRVCalendar.defaultLook(m); } catch { return SRVCalendar.defaultLook(m); } };
+const kindTag = a => { const k = SRVCalendar.kinds.find(x => x[0] === a.kind); return `<span class="row nowrap"><i class="kind" style="background:${k[2]}"></i><span class="sm">${esc(k[1])}</span></span>`; };
+async function loadActs() { S.acts = await rpc('activities'); }
 function calendar() {
-  const [y, m] = S.month.split('-').map(Number), first = new Date(Date.UTC(y, m - 1, 1));
-  const days = new Date(Date.UTC(y, m, 0)).getUTCDate(), off = first.getUTCDay(), today = todayIST(); let cells = '';
-  for (let i = 0; i < Math.ceil((off + days) / 7) * 7; i++) {
-    const d = i - off + 1;
-    if (d < 1 || d > days) { cells += '<div class="off"></div>'; continue; }
-    const iso = `${S.month}-${String(d).padStart(2, '0')}`;
-    cells += `<div class="${iso === today ? 'today' : ''}"><b>${d}</b>${S.events.filter(e => e.event_date === iso).map(e => `<button class="chip ${e.status}" data-act="open" data-id="${e.id}">${esc(e.name)}</button>`).join('')}</div>`;
-  }
-  const month = first.toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-  return head(month, 'Outlined surveys are still to be sent. Filled ones have gone out.', btn('Previous', 'month', '-1') + btn('Today', 'month', '0') + btn('Next', 'month', '1') + btn('Create survey', 'create', '', 'p'))
-    + `<div class="stack gap"><div class="cal">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => `<div class="dow">${d}</div>`).join('')}${cells}</div>${surveyTable(S.events.filter(e => e.event_date.startsWith(S.month)), 'Nothing this month yet.')}</div>`;
+  const list = S.acts.filter(a => a.month === S.month);
+  return head(monthName(S.month), 'Type your activities once. The calendar picture draws itself.', btn('Previous', 'month', '-1') + btn('This month', 'month', '0') + btn('Next', 'month', '1'))
+    + `<div class="stack gap"><div class="row btw"><div class="row">${btn('Add activity', 'act', '', 'p')}${btn('Paste a list', 'pasteacts')}</div><div class="row"><label class="row">Look ${pick(SRVCalendar.looks, lookOf(S.month), 'id="look"')}</label>${btn('Download picture', 'dlcal')}</div></div>
+    <canvas id="cal" role="img" aria-label="${esc(monthName(S.month))} engagement calendar"></canvas>
+    ${list.length ? `<section class="card scroll"><table class="list"><thead><tr><th>Date</th><th>Activity</th><th>Type</th><th></th></tr></thead><tbody>${list.map(a => `<tr><td>${a.day ? fmtDate(a.day) : 'To be decided'}${a.tentative ? ' <span class="tag d">Tentative</span>' : ''}</td><td><b>${esc(a.name)}</b><div class="muted sm">${esc(a.place)}</div></td><td>${kindTag(a)}</td><td><div class="row acts">${btn('Edit', 'act', a.id, 's')}${btn('Delete', 'delact', a.id, 's')}</div></td></tr>`).join('')}</tbody></table></section>` : `<section class="card">${empty('No activities this month yet. Add one, or paste your list.')}</section>`}</div>`;
+}
+async function paintCalendar() {
+  const c = $('#cal'); if (!c) return; try { await document.fonts.load('800 20px Figtree'); } catch { /* uses the backup font */ }
+  SRVCalendar.draw(c, { month: S.month, items: S.acts.filter(a => a.month === S.month), look: lookOf(S.month) });
+}
+function upcoming() {
+  const today = todayIST(), row = a => { const e = S.events.find(x => x.id === a.survey_id);
+    return `<tr><td>${a.day ? fmtDate(a.day) : monthName(a.month)}${a.tentative || !a.day ? ` <span class="tag d">${a.day ? 'Tentative' : 'Date to be decided'}</span>` : ''}</td><td><b>${esc(a.name)}</b><div class="muted sm">${esc(a.place)}</div></td><td>${e ? statusTag(e) : '<span class="muted sm">No form yet</span>'}</td><td><div class="row acts">${e ? btn('Open form', 'open', e.id, 's') : btn('Make feedback form', 'makeform', a.id, 'p s')}${btn('Edit', 'act', a.id, 's')}</div></td></tr>`; };
+  const table = l => `<section class="card scroll"><table class="list"><thead><tr><th>Date</th><th>Activity</th><th>Feedback form</th><th></th></tr></thead><tbody>${l.map(row).join('')}</tbody></table></section>`;
+  const next = S.acts.filter(a => a.day ? a.day >= today : a.month >= today.slice(0, 7)), since = new Date(Date.now() - 31 * 864e5).toISOString().slice(0, 10), done = S.acts.filter(a => a.day && a.day < today && a.day >= since).reverse();
+  return head('Upcoming activities', 'Everything on your calendar from today. Make a feedback form for any of them.', btn('Open calendar', 'go', 'Calendar') + btn('Add activity', 'act', '', 'p'))
+    + (next.length ? table(next) : `<section class="card">${empty('Nothing coming up. Add activities on the Calendar page.')}</section>`)
+    + (done.length ? `<section class="stack sect"><h2>Finished in the last month</h2>${table(done)}</section>` : '');
+}
+const guessKind = (n, day) => /polic|health|awareness|session|training|workshop|spotlight|townhall|survey|check ?up|yoga/i.test(n) ? 'hr' : /friday|fun|game|movie|match|party/i.test(n) || (day && new Date(day + 'T12:00:00Z').getUTCDay() === 5 && !/day|christmas|diwali|celebrat|festiv/i.test(n)) ? 'friday' : 'festive';
+function activityForm(a) {
+  const month = a?.month || (S.page === 'Calendar' ? S.month : todayIST().slice(0, 7));
+  const d = popup(a ? 'Edit activity' : 'Add activity', field('Activity name', `<input name="name" maxlength="120" required value="${esc(a?.name)}">`, 'full')
+    + field('Date', `<input type="date" name="day" value="${esc(a ? a.day : S.page === 'Calendar' ? month + '-01' : todayIST())}">`) + field('Where', `<input name="place" maxlength="80" placeholder="Pune &amp; Kolkata" value="${esc(a?.place)}">`)
+    + `<label class="check"><input type="checkbox" name="tentative"${a?.tentative ? ' checked' : ''}>Tentative date</label><label class="check"><input type="checkbox" name="nodate"${a && !a.day ? ' checked' : ''}>Date not decided yet</label>`
+    + field('Type', pick([['', 'Choose for me'], ...SRVCalendar.kinds], a?.kind || '', 'name="kind"')) + field('Picture', pick([['', 'Choose for me'], ...SRVCalendar.icons], a?.icon || '', 'name="icon"'))
+    + `<div class="full" id="mrow">${field('Month', `<input type="month" name="month" value="${esc(month)}">`)}</div>`,
+    'Save activity', async f => {
+      const none = f.has('nodate'), day = none ? null : f.get('day'); if (!none && !day) throw new Error('Pick a date, or tick “Date not decided yet”.');
+      const m = none ? f.get('month') : day.slice(0, 7); if (!m) throw new Error('Pick the month.');
+      await rpc('save_activity', { p_id: a?.id || null, p: { name: f.get('name').trim(), month: m, day, tentative: f.has('tentative') || none, place: f.get('place'), kind: f.get('kind') || guessKind(f.get('name'), day), icon: f.get('icon') } });
+      await loadActs(); if (S.page === 'Calendar') S.month = m; await after('Activity saved.');
+    });
+  const sync = () => { const none = $('[name=nodate]', d).checked; $('#mrow', d).hidden = !none; $('[name=day]', d).disabled = none; }; $('[name=nodate]', d).onchange = sync; sync();
+}
+/* "18 - Townhall (Pune & Kolkata) tentative" becomes one activity. */
+function readActivities(text, month) {
+  const names = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'], word = '(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?';
+  return text.split('\n').map(x => x.trim()).filter(Boolean).map(line => {
+    let t = line.replace(/^[•*·]\s*/, ''), d = null, m = month; const tentative = /\btentative\b|\btbd\b|\btbc\b|to be (decided|confirmed)/i.test(t);
+    let q = t.match(new RegExp(`^(\\d{1,2})(?:st|nd|rd|th)?[\\s-]+${word}(?:[\\s,-]+(\\d{4}))?(?=[\\s:,.)–-]|$)`, 'i')), w = !q && t.match(new RegExp(`^${word}\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:[\\s,]+(\\d{4}))?(?=[\\s:,.)–-]|$)`, 'i')), n = !q && !w && (t.match(/^(\d{1,2})[/.](\d{1,2})(?:[/.](\d{4}))?(?=[\s:,)–-]|$)/) || t.match(/^(\d{1,2})(?:st|nd|rd|th)?(?=[\s:,.)–-]|$)/i));
+    const hit = q || w || n; if (hit) { const mon = q ? names.indexOf(q[2].toLowerCase()) + 1 : w ? names.indexOf(w[1].toLowerCase()) + 1 : +n[2] || 0, gap = mon ? mon - month.slice(5) : 0, yr = +(hit[3] || 0) || +month.slice(0, 4) + (gap < -6) - (gap > 6); d = +(w ? w[2] : hit[1]); if (mon) m = `${yr}-${String(mon).padStart(2, '0')}`; t = t.slice(hit[0].length); }
+    const br = [...t.matchAll(/\(([^)]*)\)/g)].map(x => x[1].replace(/[\s,–-]*\b(tentative|tbd|tbc)\b[\s,–-]*/i, '').trim()).filter(Boolean);
+    t = t.replace(/\([^)]*\)/g, ' ').replace(/[\s,–-]*(\btentative\b|\btbd\b|\btbc\b|to be (decided|confirmed))( date)?[\s,–:-]*/i, ' ').replace(/^[\s:,.)–-]+|[\s:,–-]+$/g, '').replace(/\s+/g, ' ').trim();
+    const day = d ? `${m}-${String(d).padStart(2, '0')}` : null, real = !day || (d >= 1 && d <= new Date(Date.UTC(+m.slice(0, 4), +m.slice(5), 0)).getUTCDate());
+    if (!t || !real) throw new Error(`This line could not be read: ${line}`);
+    return { name: t.slice(0, 120), month: m, day, tentative: tentative || !day, place: br.join(', ').slice(0, 80), kind: guessKind(t, day), icon: '' };
+  });
+}
+function pasteActs() {
+  popup('Paste your activities', `<div class="full stack"><p>One activity on each line for <b>${esc(monthName(S.month))}</b>. Start with the date. Put the place in brackets, and add the word <b>tentative</b> if needed.</p><label>Activities<textarea name="t" rows="9" required placeholder="8 - Policy Express (Pune &amp; Kolkata)&#10;18 - Townhall (Pune &amp; Kolkata) tentative&#10;Movie Night (Pune) tentative"></textarea></label><p class="muted sm">A line without a date is listed under “Dates to be confirmed”.</p></div>`, 'Add to calendar', async f => {
+    const list = readActivities(f.get('t'), S.month); for (const p of list) await rpc('save_activity', { p_id: null, p });
+    await loadActs(); draw(); toast(`${list.length} ${list.length === 1 ? 'activity' : 'activities'} added. Check the dates below.`);
+  });
+}
+async function makeForm(a) {
+  const n = a.name, t = TPL.find(x => x[0] === (/book/i.test(n) ? 'BookLoop' : /health|yoga|wellness|check ?up|cancer|medical/i.test(n) ? 'Health drive' : /sport|cricket|badminton|carrom|match|tournament/i.test(n) ? 'Sports day' : /training|workshop|session|webinar/i.test(n) ? 'Training session' : /townhall|town hall|spotlight|award|nominat|recogni/i.test(n) ? 'R&R townhall' : /outing|trip|picnic|offsite/i.test(n) ? 'Team outing' : 'Activity feedback'));
+  await startSurvey(n, t[1], t[3](), { date: a.day || todayIST() }); await rpc('link_activity', { p_id: a.id, p_survey: S.id }); await loadActs();
+  toast(`Form ready from the “${t[0]}” template. Change anything you like.`);
+}
+function savePicture() {
+  $('#cal').toBlob(b => { const u = URL.createObjectURL(b), a = document.createElement('a'); a.href = u; a.download = `${monthName(S.month)} Engagement Calendar.jpg`; a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); }, 'image/jpeg', .94);
 }
 
 /* ---------- How a question looks to an employee ---------- */
@@ -3280,6 +3338,8 @@ document.addEventListener('click', async x => {
     complete: async () => { await flush(); await completeForm(e); },
     openlink: async () => { await flush(); await rpc('open_link', { p_id: id, p_on: true }); await after('Open for responses.'); },
     closelink: async () => { if (confirm('Turn this link off? People who open it will see that feedback has closed.')) { await rpc('open_link', { p_id: id, p_on: false }); await after('Link turned off.'); } },
+    act: () => activityForm(S.acts.find(a => a.id === id)), pasteacts: pasteActs, dlcal: savePicture, makeform: () => makeForm(S.acts.find(a => a.id === id)),
+    delact: async () => { const a = S.acts.find(v => v.id === id); if (confirm(`Remove "${a.name}" from the calendar? Its feedback form, if any, is kept.`)) { await rpc('delete_activity', { p_id: id }); await loadActs(); draw(); toast('Activity removed.'); } },
     pickpeople: pickPeople, gmail: connectGmail, checkmail: checkMail,
     copyscript: () => { const f = $('#gs'); return navigator.clipboard.writeText(f.value).then(() => toast('Script copied.'), () => { f.select(); toast('Press Ctrl + C to copy.'); }); },
     copylink: () => { const f = $('#lk'); return navigator.clipboard.writeText(f.value).then(() => toast('Link copied.'), () => { f.select(); toast('Press Ctrl + C to copy.'); }); }, saveqr: () => saveQr(e),
