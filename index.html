@@ -2626,7 +2626,7 @@ const TPL = [
 ];
 const INTRO = 'Tell us what worked and what to change. It takes about two minutes.';
 const local = e => ({ id: e.id, name: e.name, cat: e.category, date: e.event_date, loc: e.location, aud: e.audience, people: e.people || null, days: e.feedback_days, intro: e.intro, mode: e.layout, when: e.send_when, subject: e.subject, rem: e.remind, qs: structuredClone(e.questions || []) });
-const fresh = (name, cat, qs) => ({ id: null, name, cat, date: todayIST(), loc: 'All locations', aud: 'test', people: null, days: 3, intro: INTRO, mode: 'one', when: 'done', subject: '', rem: true, qs });
+const fresh = (name, cat, qs) => ({ id: null, name, cat, date: todayIST(), loc: 'All locations', aud: 'test', people: null, days: 3, intro: INTRO, mode: 'one', when: 'at', subject: '', rem: true, qs });
 const pack = s => ({ name: s.name, category: s.cat, event_date: s.date, location: s.loc, audience: s.aud, people: s.people, feedback_days: s.days, intro: s.intro, layout: s.mode, send_when: s.when, subject: s.subject, remind: s.rem, questions: s.qs });
 const ev = () => S.events.find(e => e.id === S.id);
 const editable = e => e && e.source !== 'import' && ['draft', 'scheduled'].includes(e.status);
@@ -2643,7 +2643,7 @@ async function flush() {
   if (!S.dirty || !S.cur) return;
   const s = S.cur; S.dirty = false;
   saving = rpc('save_survey', { p_id: s.id, p: pack(s) });
-  try { await saving; const e = S.events.find(x => x.id === s.id), p = pack(s); if (e) Object.assign(e, structuredClone(p)); if (!S.dirty) savedNote('Saved'); }
+  try { await saving; const e = S.events.find(x => x.id === s.id), p = pack(s), off = e?.send_at && ['audience', 'location', 'people', 'event_date', 'send_when'].some(k => JSON.stringify(e[k]) !== JSON.stringify(p[k])); if (e) Object.assign(e, structuredClone(p), off ? { status: 'draft', send_at: null } : {}); if (off) { redraw(); toast('The schedule was stopped because you changed who, when or the date. Choose the time again.'); } if (!S.dirty) savedNote('Saved'); }
   catch (err) { S.dirty = true; savedNote('Not saved yet: ' + err.message, true); throw err; }
   finally { saving = null; }
 }
@@ -2682,7 +2682,7 @@ function draw() {
 }
 const redraw = () => { const y = window.scrollY; draw(); window.scrollTo(0, y); };
 function statusTag(e) {
-  const t = e.source === 'import' ? ['', 'From Google Forms'] : e.status === 'draft' ? ['d', 'Draft'] : e.status === 'scheduled' ? ['d', 'Sends after the activity'] : e.status === 'cancelled' ? ['', 'Cancelled'] : e.open ? ['o', 'Open'] : ['', 'Closed'];
+  const t = e.source === 'import' ? ['', 'From Google Forms'] : e.status === 'draft' ? ['d', e.send_error ? 'Not sent' : 'Draft'] : e.send_at ? ['d', 'Sends ' + fmtTime(e.send_at).replace(' IST', '')] : e.status === 'scheduled' ? ['d', 'Sends after the activity'] : e.status === 'cancelled' ? ['', 'Cancelled'] : e.open ? ['o', 'Open'] : ['', 'Closed'];
   return `<span class="tag ${t[0]}">${t[1]}</span>${e.audience === 'test' && e.source !== 'import' && e.status !== 'draft' ? ' <span class="tag t">Test</span>' : ''}`;
 }
 function surveyTable(list, none) {
@@ -2691,7 +2691,7 @@ function surveyTable(list, none) {
     const imp = e.source === 'import', done = e.status === 'completed';
     return `<tr><td><div class="row nowrap">${icon(e.category)}<div><button class="lk" data-act="open" data-id="${e.id}">${esc(e.name)}</button><div class="muted sm">${fmtDate(e.event_date)}, ${imp ? e.responses + ' answers' : asked(e.questions) + ' questions'}</div></div></div></td><td>${statusTag(e)}</td>
     <td>${done ? `${e.responses}${e.invited ? `<div class="muted sm">${imp ? e.responses : e.emailed} of ${e.invited} invited</div>` : ''}` : '–'}</td><td>${e.avg_rating == null ? (e.hidden ? '<span class="muted sm">Shows at 5</span>' : '–') : `<span class="row nowrap">${face(e.avg_rating, 26)}<b>${score(e.avg_rating)}</b></span>`}</td>
-    <td><div class="row acts">${e.status === 'scheduled' ? btn('Activity done, send now', 'complete', e.id, 'p s') : done ? btn('Results', 'results', e.id, 's') : e.status === 'draft' ? btn('Continue', 'open', e.id, 's') : ''}${imp ? '' : btn('Copy', 'copy', e.id, 's')}${!imp && (['draft', 'cancelled'].includes(e.status) || e.audience === 'test') ? btn('Delete', 'delete', e.id, 's') : ''}</div></td></tr>`; }).join('')}</tbody></table></section>`;
+    <td><div class="row acts">${e.send_at ? btn('Change time', 'time', e.id, 's') : e.status === 'scheduled' ? btn('Activity done, send now', 'complete', e.id, 'p s') : done ? btn('Results', 'results', e.id, 's') : e.status === 'draft' ? btn('Continue', 'open', e.id, 's') : ''}${imp ? '' : btn('Copy', 'copy', e.id, 's')}${!imp && (['draft', 'cancelled'].includes(e.status) || e.audience === 'test') ? btn('Delete', 'delete', e.id, 's') : ''}</div></td></tr>`; }).join('')}</tbody></table></section>`;
 }
 const tplCard = (t, i) => `<button class="tpl" data-act="tpl" data-id="${i}">${icon(t[1])}<b>${esc(t[0])}</b><span class="muted">${esc(t[2])}</span></button>`;
 function home() {
@@ -2721,10 +2721,10 @@ async function paintCalendar() {
 }
 function upcoming() {
   const today = todayIST(), row = a => { const e = S.events.find(x => x.id === a.survey_id);
-    return `<tr><td>${a.day ? fmtDate(a.day) : monthName(a.month)}${a.tentative || !a.day ? ` <span class="tag d">${a.day ? 'Tentative' : 'Date to be decided'}</span>` : ''}</td><td><b>${esc(a.name)}</b><div class="muted sm">${esc(a.place)}</div></td><td>${e ? statusTag(e) : '<span class="muted sm">No form yet</span>'}</td><td><div class="row acts">${e ? btn('Open form', 'open', e.id, 's') : btn('Make feedback form', 'makeform', a.id, 'p s')}${btn('Edit', 'act', a.id, 's')}</div></td></tr>`; };
+    return `<tr><td>${a.day ? fmtDate(a.day) : monthName(a.month)}${a.tentative || !a.day ? ` <span class="tag d">${a.day ? 'Tentative' : 'Date to be decided'}</span>` : ''}</td><td><b>${esc(a.name)}</b><div class="muted sm">${esc(a.place)}</div></td><td>${e ? statusTag(e) : '<span class="muted sm">No form yet</span>'}</td><td><div class="row acts">${e ? (editable(e) ? btn(e.send_at ? 'Change time' : 'Schedule email', 'time', e.id, e.send_at ? 's' : 'p s') : '') + btn('Open form', 'open', e.id, 's') : btn('Make feedback form', 'makeform', a.id, 'p s')}${btn('Edit', 'act', a.id, 's')}</div></td></tr>`; };
   const table = l => `<section class="card scroll"><table class="list"><thead><tr><th>Date</th><th>Activity</th><th>Feedback form</th><th></th></tr></thead><tbody>${l.map(row).join('')}</tbody></table></section>`;
   const next = S.acts.filter(a => a.day ? a.day >= today : a.month >= today.slice(0, 7)), since = new Date(Date.now() - 31 * 864e5).toISOString().slice(0, 10), done = S.acts.filter(a => a.day && a.day < today && a.day >= since).reverse();
-  return head('Upcoming activities', 'Everything on your calendar from today. Make a feedback form for any of them.', btn('Open calendar', 'go', 'Calendar') + btn('Add activity', 'act', '', 'p'))
+  return head('Upcoming activities', 'Everything on your calendar from today. Make a feedback form, then choose when its email goes out.', btn('Open calendar', 'go', 'Calendar') + btn('Add activity', 'act', '', 'p'))
     + (next.length ? table(next) : `<section class="card">${empty('Nothing coming up. Add activities on the Calendar page.')}</section>`)
     + (done.length ? `<section class="stack sect"><h2>Finished in the last month</h2>${table(done)}</section>` : '');
 }
@@ -2740,7 +2740,8 @@ function activityForm(a) {
       const none = f.has('nodate'), day = none ? null : f.get('day'); if (!none && !day) throw new Error('Pick a date, or tick “Date not decided yet”.');
       const m = none ? f.get('month') : day.slice(0, 7); if (!m) throw new Error('Pick the month.');
       await rpc('save_activity', { p_id: a?.id || null, p: { name: f.get('name').trim(), month: m, day, tentative: f.has('tentative') || none, place: f.get('place'), kind: f.get('kind') || guessKind(f.get('name'), day), icon: f.get('icon') } });
-      await loadActs(); if (S.page === 'Calendar') S.month = m; await after('Activity saved.');
+      await loadActs(); if (S.page === 'Calendar') S.month = m; const old = S.events.find(x => x.id === a?.survey_id)?.send_at; await after('Activity saved.');
+      if (old) { const now = S.events.find(x => x.id === a.survey_id)?.send_at; if (now !== old) toast(now ? `Activity saved. The email now goes out on ${fmtTime(now)}.` : 'Activity saved. Its scheduled email was stopped, so choose a new time.'); }
     });
   const sync = () => { const none = $('[name=nodate]', d).checked; $('#mrow', d).hidden = !none; $('[name=day]', d).disabled = none; }; $('[name=nodate]', d).onchange = sync; sync();
 }
@@ -2883,8 +2884,8 @@ function send(s, e) {
   const places = [...new Set(active().map(x => x.location))].sort();
   if (S.way === 'email') {
     if (open) {
-      left = `<div class="card stack"><h2>Who and when</h2><div class="f2"><label>Send to${pick([['test', `Testers only (${active().filter(x => x.test_recipient).length})`], ['All locations', `All employees (${active().length})`], ...places.map(l => [l, `${l} (${active().filter(x => x.location === l).length})`]), ['pick', s.people ? `Chosen people (${n})` : 'Choose people…']], s.aud === 'test' ? 'test' : s.people ? 'pick' : s.loc, 'data-s="to"')}</label><label>When${pick([['done', 'After the activity'], ['now', 'Right away']], s.when, 'data-s="when"')}</label><label>Activity date<input type="date" data-s="date" value="${esc(s.date)}"></label><label>Close after (days)<input type="number" min="1" max="30" data-s="days" value="${s.days}"></label></div><label>Email subject<input data-s="subject" maxlength="200" placeholder="${esc(`How was ${s.name}?`)}" value="${esc(s.subject)}"></label><label class="check"><input type="checkbox" data-s="rem"${s.rem ? ' checked' : ''}>Remind people who have not answered, after 24 hours and on the last day</label>${s.people && s.aud === 'live' ? `<div class="row">${btn('Change people', 'pickpeople', '', 's')}<span class="muted sm">${esc(reach(s).slice(0, 3).map(x => x.name).join(', '))}${n > 3 ? ` and ${n - 3} more` : ''}</span></div>${n < S.settings.min_responses ? `<p class="note warn">Results stay hidden until ${S.settings.min_responses} people answer, so choose at least ${S.settings.min_responses}.</p>` : ''}` : ''}${liveOff(s)}${mailReady() ? '' : `<p class="note warn">Automatic emails are not switched on yet. See Settings. You can still copy each person’s link yourself.</p>`}</div>`;
-      foot = e.status === 'scheduled' ? btn('Activity done, send now', 'complete', e.id, 'p') + btn('Cancel this survey', 'cancel', e.id) + '<span class="muted">Ready. Nothing goes out until you press send.</span>' : s.when === 'now' ? btn(`Send to ${people(n)}`, 'complete', e.id, 'p') : btn('Save for after the activity', 'schedule', e.id, 'p');
+      left = `<div class="card stack"><h2>Who and when</h2><div class="f2"><label>Send to${pick([['test', `Testers only (${active().filter(x => x.test_recipient).length})`], ['All locations', `All employees (${active().length})`], ...places.map(l => [l, `${l} (${active().filter(x => x.location === l).length})`]), ['pick', s.people ? `Chosen people (${n})` : 'Choose people…']], s.aud === 'test' ? 'test' : s.people ? 'pick' : s.loc, 'data-s="to"')}</label><label>When${pick([['at', 'At a date and time'], ['done', 'When I press send'], ['now', 'Right away']], s.when, 'data-s="when"')}</label><label>Activity date<input type="date" data-s="date" value="${esc(s.date)}"></label><label>Close after (days)<input type="number" min="1" max="30" data-s="days" value="${s.days}"></label></div><label>Email subject<input data-s="subject" maxlength="200" placeholder="${esc(`How was ${s.name}?`)}" value="${esc(s.subject)}"></label><label class="check"><input type="checkbox" data-s="rem"${s.rem ? ' checked' : ''}>Remind people who have not answered, after 24 hours and on the last day</label>${s.people && s.aud === 'live' ? `<div class="row">${btn('Change people', 'pickpeople', '', 's')}<span class="muted sm">${esc(reach(s).slice(0, 3).map(x => x.name).join(', '))}${n > 3 ? ` and ${n - 3} more` : ''}</span></div>${n < S.settings.min_responses ? `<p class="note warn">Results stay hidden until ${S.settings.min_responses} people answer, so choose at least ${S.settings.min_responses}.</p>` : ''}` : ''}${liveOff(s)}${mailReady() ? '' : `<p class="note warn">Automatic emails are not switched on yet. See Settings. You can still copy each person’s link yourself.</p>`}</div>`;
+      foot = e.send_at ? btn('Change time', 'time', e.id, 'p') + btn('Send now', 'complete', e.id) + btn('Stop schedule', 'untime', e.id) + `<span class="muted">Goes to ${people(n)} on ${fmtTime(e.send_at)}.</span>` : s.when === 'at' ? btn('Choose date and time', 'time', e.id, 'p') + (e.send_error ? `<span class="note bad sm">The scheduled email was not sent. ${esc(e.send_error)}</span>` : '<span class="muted">Not scheduled yet.</span>') : e.status === 'scheduled' ? btn('Activity done, send now', 'complete', e.id, 'p') + btn('Cancel this survey', 'cancel', e.id) + '<span class="muted">Ready. Nothing goes out until you press send.</span>' : s.when === 'now' ? btn(`Send to ${people(n)}`, 'complete', e.id, 'p') : btn('Save for after the activity', 'schedule', e.id, 'p');
     } else if (e.invited) left = mailStatus(e);
     else left = `<div class="card stack"><h2>Email it too</h2><p>${e.open ? `This survey is open through its link. You can also email a private link to ${people(n)}.` : 'This survey is closed.'}</p>${e.open ? `<div>${btn(`Send to ${people(n)}`, 'complete', e.id, 'p')}</div>` : ''}</div>`;
     right = `<div class="mail"><div class="h" id="msub">${esc(subj)}</div><div class="b"><p>Hi Priya,</p><p>Thank you for being part of our team. Your feedback helps us plan better.</p><div><span class="btn p fake">Give feedback</span></div><p class="muted sm">It takes about two minutes. This link is only for you and works once.</p></div></div>`;
@@ -3197,6 +3198,22 @@ function actionForm(a) {
       await after();
     });
 }
+/* Pick the exact time the emails go out. */
+const nextTime = e => { const now = Date.now(), at = new Date(`${e.event_date}T17:00:00+05:30`); return e.send_at ? new Date(e.send_at) : at > now ? at : new Date(`${new Date(now + 864e5 + 198e5).toISOString().slice(0, 10)}T10:00:00+05:30`); };
+function timeForm(e) {
+  const t = new Date(nextTime(e).getTime() + 198e5).toISOString(), places = [...new Set(active().map(x => x.location))].sort(), now = e.audience === 'test' ? 'test' : e.people ? 'pick' : e.location; let saved = now;
+  const count = v => reach({ aud: v === 'test' ? 'test' : 'live', people: v === 'pick' ? e.people : null, loc: v }).length;
+  const d = popup('Schedule the emails', `<p class="full"><b>${esc(e.name)}</b><br><span class="muted">Activity date: ${fmtDate(e.event_date)}</span></p>` + field('Send on', `<input type="date" name="day" required value="${t.slice(0, 10)}">`) + field('Time (India)', `<input type="time" name="time" required value="${t.slice(11, 16)}">`)
+    + field('Send to', pick([['test', 'Testers only'], ['All locations', 'All employees'], ...places, ...(e.people ? [['pick', 'Chosen people']] : [])], now, 'name="to"'), 'full') + `<p class="note full" id="tnote"></p>`,
+    'Schedule', async f => {
+      const v = f.get('to'), at = new Date(`${f.get('day')}T${f.get('time')}:00+05:30`);
+      if (v !== saved) await rpc('save_survey', { p_id: e.id, p: pack({ ...local(e), aud: v === 'test' ? 'test' : 'live', people: v === 'pick' ? e.people : null, loc: v === 'test' || v === 'pick' ? 'All locations' : v }) });
+      saved = v;
+      await rpc('schedule_at', { p_id: e.id, p_at: at.toISOString() }); await after(`Scheduled for ${fmtTime(at)}.`);
+    });
+  const show = () => { const v = $('[name=to]', d).value, n = count(v); $('#tnote', d).textContent = `${people(n)} will get the email. ${v === 'test' ? 'Choose a different group under Send to when you are ready for employees. ' : ''}${mailReady() ? 'Emails start within a few minutes of this time, even if your computer is off.' : 'Your Gmail is not connected right now, so emails will wait. Open Settings to connect it.'}`; };
+  $('[name=to]', d).onchange = show; show();
+}
 async function completeForm(e) {
   const people = await rpc('audience', { p_id: e.id });
   if (!people.length) throw new Error(e.audience === 'test' ? 'There are no testers yet. Open People, edit yourself and tick Tester.' : 'No active employees match this location.');
@@ -3334,12 +3351,13 @@ document.addEventListener('click', async x => {
     dev: () => { S.dev = id; draw(); }, mode: () => { S.cur.mode = id; Object.assign(S, { step: 0, sent: false, err: '' }); touch(); draw(); }, again: () => { Object.assign(S, { ans: {}, step: 0, sent: false, err: '' }); reform(); },
     step: () => step(+id), submit: submitForm, anyway: () => { S.repeat = true; return survey(S.token); },
     way: () => { S.way = id; draw(); },
+    time: async () => { await flush(); timeForm(e); }, untime: async () => { await flush(); await rpc('schedule_at', { p_id: id, p_at: null }); await after('Schedule stopped. Nothing will be sent.'); },
     schedule: async () => { await flush(); await rpc('schedule', { p_id: id }); await after('Saved. After the activity, press “Activity done, send now”.'); },
     complete: async () => { await flush(); await completeForm(e); },
     openlink: async () => { await flush(); await rpc('open_link', { p_id: id, p_on: true }); await after('Open for responses.'); },
     closelink: async () => { if (confirm('Turn this link off? People who open it will see that feedback has closed.')) { await rpc('open_link', { p_id: id, p_on: false }); await after('Link turned off.'); } },
     act: () => activityForm(S.acts.find(a => a.id === id)), pasteacts: pasteActs, dlcal: savePicture, makeform: () => makeForm(S.acts.find(a => a.id === id)),
-    delact: async () => { const a = S.acts.find(v => v.id === id); if (confirm(`Remove "${a.name}" from the calendar? Its feedback form, if any, is kept.`)) { await rpc('delete_activity', { p_id: id }); await loadActs(); draw(); toast('Activity removed.'); } },
+    delact: async () => { const a = S.acts.find(v => v.id === id); if (confirm(`Remove "${a.name}" from the calendar? Its feedback form, if any, is kept, but a scheduled email is stopped.`)) { await rpc('delete_activity', { p_id: id }); await loadActs(); draw(); toast('Activity removed.'); } },
     pickpeople: pickPeople, gmail: connectGmail, checkmail: checkMail,
     copyscript: () => { const f = $('#gs'); return navigator.clipboard.writeText(f.value).then(() => toast('Script copied.'), () => { f.select(); toast('Press Ctrl + C to copy.'); }); },
     copylink: () => { const f = $('#lk'); return navigator.clipboard.writeText(f.value).then(() => toast('Link copied.'), () => { f.select(); toast('Press Ctrl + C to copy.'); }); }, saveqr: () => saveQr(e),
